@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.log
+
+# local runtime files
+logs/
+app.pid
+
+# local env
+.venv/
+venv/
+
+# sensitive config
+config.yaml

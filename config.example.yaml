@@ -1,0 +1,91 @@
+# 复制为 config.yaml 后填写真实信息（不要提交到仓库）
+
+credentials:
+  accounts:
+    - enterprise_id: "your_enterprise_id"
+      account: "your_account"
+      password: "your_password"
+
+attendance_schedule:
+  enabled: true
+  check_interval_sec: 30
+  idle_sleep_max_sec: 3600
+  holiday_api_url_template: "https://timor.tech/api/holiday/info/{date}"
+  holiday_api_timeout_sec: 8
+  holiday_api_retry_count: 2
+  holiday_api_fail_open: false
+  min_account_task_gap_sec: 120
+  work_time_range: "08:30-08:50"
+  off_work_time_range: "18:40-20:30"
+
+wechat_launch:
+  process_name: "Weixin.exe"
+  bring_to_front_hotkey: "ctrl+alt+w"
+  bring_to_front_wait_sec: 1.0
+  exe_candidates:
+    - "D:\\Weixin\\Weixin.exe"
+  after_launch_wait_sec: 5.0
+  enter_retry: 15
+  enter_interval_sec: 0.7
+  activate_attempts: 3
+  activate_wait_sec: 0.8
+
+post_cleanup:
+  enabled: true
+  process_names:
+    - "WeChatAppEx.exe"
+
+assets_dir: "assets"
+step_delay_sec: 1.0
+match_threshold: 0.78
+match_scales: [1.0, 0.95, 0.9, 1.05, 1.1]
+
+templates:
+  mini_program_button: "小程序按钮.png"
+  lingdang_crm: "灵当crm.png"
+  settings: "设置.png"
+  logout: "退出登陆.png"
+  logout_confirm: "确认退出.png"
+  login_screen: "登陆界面简版.png"
+  login_submit_button: "登陆按钮.png"
+  recent: "最近.png"
+  recent_1: "最近1.png"
+  recent_2: "最近2.png"
+  visit_sign_in: "拜访签到.png"
+  please_select: "请选择.png"
+  company_zhuhai: "上海万昆科技发展有限公司珠海分.png"
+  click_location: "点击定位.png"
+  calc_error: "计算误差.png"
+  sign_button: "签到.png"
+  sign_success: "签到成功.png"
+
+login_click_layout: "below_match_bottom_center"
+login_fill_mode: "tab_sequence"
+login_tab_delay_sec: 0.2
+login_field_focus_wait_sec: 0.45
+login_field_double_click: true
+login_clicks_px:
+  enterprise_field: [0, 132]
+  account_field: [0, 148]
+  password_field: [0, 201]
+  login_button: [-100, 278]
+
+login_detection:
+  after_crm_wait_sec: 1.5
+  probe_retries: 8
+  probe_interval_sec: 0.5
+  after_logout_wait_sec: 2.0
+  post_logout_retries: 18
+
+post_login_flow:
+  enabled: true
+  step_delay_sec: 1.2
+
+sign_in:
+  enabled: true
+  legacy_enabled: false
+  wait_retries: 25
+  wait_interval_sec: 0.8
+  page_template: "签到页.png"
+  confirm_template: "签到完成按钮.png"
+  step_delay_sec: 1.5
