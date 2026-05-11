@@ -71,6 +71,9 @@ class AttendanceSchedulerService:
         self._planned_date: date | None = None
         self._planned_tasks: List[PlannedTask] = []
         self._executed_task_ids: set[str] = set()
+        self._failed_first_pass_task_ids: set[str] = set()
+        self._retry_completed_task_ids: set[str] = set()
+        self._retry_queue: List[PlannedTask] = []
 
     @staticmethod
     def _load_accounts(config: dict) -> List[Dict[str, str]]:
@@ -233,6 +236,9 @@ class AttendanceSchedulerService:
         if not self._is_sign_in_day(today):
             self._planned_tasks = []
             self._executed_task_ids = set()
+            self._failed_first_pass_task_ids = set()
+            self._retry_completed_task_ids = set()
+            self._retry_queue = []
             logger.info("今日不是签到日，已跳过今日全部签到任务。")
             return
         work_tasks = self._build_slot_tasks("work", today, now, self._work_window)
@@ -242,6 +248,9 @@ class AttendanceSchedulerService:
             key=lambda task: task.planned_time,
         )
         self._executed_task_ids = set()
+        self._failed_first_pass_task_ids = set()
+        self._retry_completed_task_ids = set()
+        self._retry_queue = []
         if not self._planned_tasks:
             logger.info("今日无可执行的签到任务。")
             return
@@ -325,6 +334,55 @@ class AttendanceSchedulerService:
         self._executed_task_ids.add(task.task_id)
         logger.info("[%s]账号[%s]签到流程执行完成。", task.slot, task.account_label)
 
+    def _is_primary_round_finished(self) -> bool:
+        if not self._planned_tasks:
+            return True
+        primary_done_count = len(self._executed_task_ids | self._failed_first_pass_task_ids)
+        return primary_done_count >= len(self._planned_tasks)
+
+    def _run_retry_round_once(self) -> None:
+        if not self._retry_queue:
+            return
+        logger.info("首轮账号已全部执行完成，开始重试队列（每账号仅重试1次）。")
+        pending_retry_tasks = [
+            task
+            for task in self._retry_queue
+            if task.task_id not in self._retry_completed_task_ids
+        ]
+        for task in pending_retry_tasks:
+            try:
+                logger.info(
+                    "开始重试[%s]账号[%s]签到流程（仅此1次）。",
+                    task.slot,
+                    task.account_label,
+                )
+                self._run_task(task)
+                logger.info(
+                    "[%s]账号[%s]重试成功。",
+                    task.slot,
+                    task.account_label,
+                )
+            except Exception as ex:
+                self._executed_task_ids.add(task.task_id)
+                logger.exception(
+                    "[%s][%s]重试失败（仅1次），流程终止并记录失败截图: %s",
+                    task.slot,
+                    task.account_label,
+                    ex,
+                )
+                self._automation.capture_failure_screenshot_and_note(
+                    account_label=task.account_label,
+                    task_label=f"{task.slot}/{task.account_label}",
+                    reason=str(ex),
+                )
+            finally:
+                self._retry_completed_task_ids.add(task.task_id)
+        self._retry_queue = [
+            task
+            for task in self._retry_queue
+            if task.task_id not in self._retry_completed_task_ids
+        ]
+
     def run_forever(self) -> None:
         if not self._enabled:
             logger.info("attendance_schedule.enabled 为 false，调度服务未启动。")
@@ -340,21 +398,29 @@ class AttendanceSchedulerService:
             for task in self._planned_tasks:
                 if task.task_id in self._executed_task_ids:
                     continue
+                if task.task_id in self._failed_first_pass_task_ids:
+                    continue
                 if now >= task.planned_time:
                     try:
                         self._run_task(task)
                     except Exception as ex:
-                        # 失败后不标记为已执行，下个轮询周期继续重试，避免当天彻底漏签。
+                        self._failed_first_pass_task_ids.add(task.task_id)
+                        self._retry_queue.append(task)
+                        # 旧逻辑：下个轮询周期立刻反复重试（可能同一账号连续失败很多次）。
+                        # 新逻辑：首轮先跑完全部账号，之后每个失败账号仅重试 1 次。
                         logger.exception(
-                            "[%s][%s]签到流程执行失败，将在下一轮继续重试: %s",
+                            "[%s][%s]签到流程首轮失败，已加入重试队列（待本轮账号完成后重试1次）: %s",
                             task.slot,
                             task.account_label,
                             ex,
                         )
+            if self._is_primary_round_finished():
+                self._run_retry_round_once()
             pending_times = [
                 task.planned_time
                 for task in self._planned_tasks
                 if task.task_id not in self._executed_task_ids
+                and task.task_id not in self._failed_first_pass_task_ids
             ]
             # 旧：固定 check_interval 轮询，空闲时会做大量无意义检查。
             # 新：按下次任务时间动态休眠；离任务远则长睡，临近则短轮询。

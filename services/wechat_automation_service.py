@@ -15,6 +15,7 @@ import time
 import ctypes
 import os
 from pathlib import Path
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import pyautogui
@@ -151,6 +152,11 @@ class WeChatAutomationService:
         self._post_cleanup_process_names: List[str] = list(
             cleanup.get("process_names", ["WeChatAppEx.exe"])
         )
+        self._failure_screenshot_dir = Path(
+            str(config.get("failure_screenshot_dir", "failure_screenshots"))
+        ).resolve()
+        self._failure_capture_wait_sec = float(config.get("failure_capture_wait_sec", 1.2))
+        self._failure_note_wait_sec = float(config.get("failure_note_wait_sec", 0.8))
 
     def _template_path(self, key: str) -> Path:
         name = self._templates.get(key)
@@ -243,12 +249,70 @@ class WeChatAutomationService:
 
     def _notify_sign_failure(self, message: str) -> None:
         """
-        失败时执行：
-        cmd /c echo 签到失败账号和信息 >> sign.txt && notepad sign.txt
+        失败时调用 note（这里使用 notepad 打开 sign.txt）。
         """
         safe_msg = self._sanitize_cmd_echo_text(message)
         cmd = f"echo {safe_msg} >> sign.txt && notepad sign.txt"
         subprocess.Popen(["cmd", "/c", cmd], shell=False)
+
+    @staticmethod
+    def _sanitize_filename(value: str) -> str:
+        safe = value.strip()
+        if not safe:
+            return "unknown"
+        for ch in ('\\', '/', ':', '*', '?', '"', '<', '>', '|', ' '):
+            safe = safe.replace(ch, "_")
+        return safe
+
+    def capture_failure_screenshot_and_note(
+        self,
+        *,
+        account_label: str,
+        task_label: str,
+        reason: str,
+    ) -> None:
+        """
+        终态失败处理：
+        1) 截图保存到本地目录（账号 + 失败时间命名）
+        2) 调用 note（notepad）记录失败信息
+        """
+        failed_at = datetime.now()
+        ts_text = failed_at.strftime("%Y%m%d_%H%M%S")
+        account_text = self._sanitize_filename(account_label)
+        file_name = f"{account_text}_{ts_text}.png"
+        self._failure_screenshot_dir.mkdir(parents=True, exist_ok=True)
+        output_path = self._failure_screenshot_dir / file_name
+        # 旧逻辑：失败后立即截图并马上 note，极端情况下会抢焦点导致关键画面漏截。
+        # 新逻辑：先等待画面稳定，再截图落盘，最后延时后再调用 note。
+        if self._failure_capture_wait_sec > 0:
+            time.sleep(self._failure_capture_wait_sec)
+        try:
+            screenshot_img = pyautogui.screenshot()
+            screenshot_img.save(str(output_path))
+            if not output_path.is_file():
+                raise RuntimeError(f"截图文件未生成: {output_path}")
+            logger.error(
+                "重试后仍失败，已保存截图: task=%s account=%s file=%s reason=%s",
+                task_label,
+                account_label,
+                output_path,
+                reason,
+            )
+        except Exception as ex:
+            logger.error(
+                "重试后仍失败，截图保存失败: task=%s account=%s reason=%s screenshot_error=%s",
+                task_label,
+                account_label,
+                reason,
+                ex,
+            )
+        fail_msg = (
+            f"签到最终失败 task={task_label} account={account_label} "
+            f"time={failed_at.strftime('%Y-%m-%d %H:%M:%S')} screenshot={output_path} reason={reason}"
+        )
+        if self._failure_note_wait_sec > 0:
+            time.sleep(self._failure_note_wait_sec)
+        self._notify_sign_failure(fail_msg)
 
     def _find_and_click_any(
         self,
@@ -865,7 +929,8 @@ class WeChatAutomationService:
         except Exception as ex:
             fail_msg = f"签到失败 task={task_label} account={self._account} reason={ex}"
             logger.error(fail_msg)
-            self._notify_sign_failure(fail_msg)
+            # 旧逻辑：首轮失败就立刻 note；会造成多次失败通知刷屏。
+            # 新逻辑：由调度层在“唯一一次重试也失败”后统一截图并 note。
             raise
 
     def run_post_login_flow_if_enabled(self) -> None:
@@ -946,8 +1011,16 @@ class WeChatAutomationService:
             self.run_prepare_and_login()
             self.run_post_login_flow_if_enabled()
             self.run_sign_in_if_enabled()
-            self.run_post_cleanup_if_enabled()
+            # 旧逻辑：仅成功路径才执行 post_cleanup，失败时可能残留微信进程影响其他账号/重试。
+            # 新逻辑：清理移动到 finally，保证成功或失败都执行一次清理。
+        except Exception:
+            raise
         finally:
+            try:
+                self.run_post_cleanup_if_enabled()
+            except Exception as cleanup_ex:
+                # 清理失败不覆盖主流程异常，避免吞掉真实失败原因。
+                logger.warning("流程结束后清理进程失败: %s", cleanup_ex)
             reset_log_account(account_token)
             self._enterprise, self._account, self._password = (
                 old_enterprise,

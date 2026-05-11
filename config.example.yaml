@@ -1,7 +1,11 @@
-# ¸´ÖÆÎª config.yaml ºóÌîÐ´ÕæÊµÐÅÏ¢£¨²»ÒªÌá½»µ½²Ö¿â£©
+# ï¿½ï¿½ï¿½ï¿½Îª config.yaml ï¿½ï¿½ï¿½ï¿½Ð´ï¿½ï¿½Êµï¿½ï¿½Ï¢ï¿½ï¿½ï¿½ï¿½Òªï¿½á½»ï¿½ï¿½ï¿½Ö¿â£©
 
 credentials:
   accounts:
+    - enterprise_id: "your_enterprise_id"
+      account: "your_account"
+      password: "your_password"
+
     - enterprise_id: "your_enterprise_id"
       account: "your_account"
       password: "your_password"
@@ -16,7 +20,7 @@ attendance_schedule:
   holiday_api_fail_open: false
   min_account_task_gap_sec: 120
   work_time_range: "08:30-08:50"
-  off_work_time_range: "18:40-20:30"
+  off_work_time_range: "18:40-19:30"
 
 wechat_launch:
   process_name: "Weixin.exe"
@@ -41,23 +45,23 @@ match_threshold: 0.78
 match_scales: [1.0, 0.95, 0.9, 1.05, 1.1]
 
 templates:
-  mini_program_button: "Ð¡³ÌÐò°´Å¥.png"
-  lingdang_crm: "Áéµ±crm.png"
-  settings: "ÉèÖÃ.png"
-  logout: "ÍË³öµÇÂ½.png"
-  logout_confirm: "È·ÈÏÍË³ö.png"
-  login_screen: "µÇÂ½½çÃæ¼ò°æ.png"
-  login_submit_button: "µÇÂ½°´Å¥.png"
-  recent: "×î½ü.png"
-  recent_1: "×î½ü1.png"
-  recent_2: "×î½ü2.png"
-  visit_sign_in: "°Ý·ÃÇ©µ½.png"
-  please_select: "ÇëÑ¡Ôñ.png"
-  company_zhuhai: "ÉÏº£ÍòÀ¥¿Æ¼¼·¢Õ¹ÓÐÏÞ¹«Ë¾Öéº£·Ö.png"
-  click_location: "µã»÷¶¨Î».png"
-  calc_error: "¼ÆËãÎó²î.png"
-  sign_button: "Ç©µ½.png"
-  sign_success: "Ç©µ½³É¹¦.png"
+  mini_program_button: "Ð¡ï¿½ï¿½ï¿½ï¿½Å¥.png"
+  lingdang_crm: "ï¿½éµ±crm.png"
+  settings: "ï¿½ï¿½ï¿½ï¿½.png"
+  logout: "ï¿½Ë³ï¿½ï¿½ï¿½Â½.png"
+  logout_confirm: "È·ï¿½ï¿½ï¿½Ë³ï¿½.png"
+  login_screen: "ï¿½ï¿½Â½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½.png"
+  login_submit_button: "ï¿½ï¿½Â½ï¿½ï¿½Å¥.png"
+  recent: "ï¿½ï¿½ï¿½.png"
+  recent_1: "ï¿½ï¿½ï¿½1.png"
+  recent_2: "ï¿½ï¿½ï¿½2.png"
+  visit_sign_in: "ï¿½Ý·ï¿½Ç©ï¿½ï¿½.png"
+  please_select: "ï¿½ï¿½Ñ¡ï¿½ï¿½.png"
+  company_zhuhai: "ï¿½Ïºï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Æ¼ï¿½ï¿½ï¿½Õ¹ï¿½ï¿½ï¿½Þ¹ï¿½Ë¾ï¿½éº£ï¿½ï¿½.png"
+  click_location: "ï¿½ï¿½ï¿½ï¿½ï¿½Î».png"
+  calc_error: "ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½.png"
+  sign_button: "Ç©ï¿½ï¿½.png"
+  sign_success: "Ç©ï¿½ï¿½ï¿½É¹ï¿½.png"
 
 login_click_layout: "below_match_bottom_center"
 login_fill_mode: "tab_sequence"
@@ -86,6 +90,6 @@ sign_in:
   legacy_enabled: false
   wait_retries: 25
   wait_interval_sec: 0.8
-  page_template: "Ç©µ½Ò³.png"
-  confirm_template: "Ç©µ½Íê³É°´Å¥.png"
+  page_template: "Ç©ï¿½ï¿½Ò³.png"
+  confirm_template: "Ç©ï¿½ï¿½ï¿½ï¿½É°ï¿½Å¥.png"
   step_delay_sec: 1.5

@@ -43,7 +43,7 @@ def _load_config(path: Path) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 新增：日志初始化（控制台 + 文件，按天滚动，保留 14 天）
+# 新增：日志初始化（控制台 + 文件，按天滚动，保留 7 天）
 # ---------------------------------------------------------------------------
 def _setup_logging(log_dir: Path) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -80,7 +80,7 @@ def _setup_logging(log_dir: Path) -> None:
         filename=str(log_file),
         when="midnight",
         interval=1,
-        backupCount=14,
+        backupCount=7,
         encoding="utf-8",
         utc=False,
     )
