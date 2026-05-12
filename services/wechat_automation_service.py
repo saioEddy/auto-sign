@@ -147,6 +147,14 @@ class WeChatAutomationService:
         # 旧：要求调用前手动打开微信并扫码登录。
         if "enter_wechat" not in self._templates:
             self._templates["enter_wechat"] = "进入微信.png"
+        # 「确认微信登录」弹窗探测参数
+        # 旧：点击登陆按钮后没有任何弹窗处理，遇到首次登录拦截会一直停在登录页。
+        # 新：点击后短时间探测弹窗；命中则点击「确认」继续，未命中静默跳过。
+        wlc = dict(config.get("wechat_login_confirm", {}))
+        self._wlc_retries = int(wlc.get("retries", 6))
+        self._wlc_retry_interval_sec = float(wlc.get("retry_interval_sec", 0.5))
+        self._wlc_after_click_wait_sec = float(wlc.get("after_click_wait_sec", 1.5))
+
         cleanup = dict(config.get("post_cleanup", {}))
         self._post_cleanup_enabled = bool(cleanup.get("enabled", True))
         self._post_cleanup_process_names: List[str] = list(
@@ -340,6 +348,48 @@ class WeChatAutomationService:
                 logger.warning("模板未命中 key=%s，继续尝试下一候选。", key)
         raise RuntimeError(f"候选模板均未命中: {template_keys}; last_error={last_error}")
 
+    def _find_and_click_with_scroll_down(
+        self,
+        template_key: str,
+        *,
+        retries_per_round: int = 4,
+        retry_interval_sec: float = 0.5,
+        scroll_rounds: int = 4,
+        scroll_pixels: int = -500,
+        after_scroll_wait_sec: float = 0.35,
+    ) -> Tuple[int, int]:
+        """
+        点击模板（带向下滚动兜底）：
+        单轮未命中则向下滚动后继续匹配，直到滚动轮次耗尽。
+        """
+        # 旧：元素未命中时仅原地重试，列表项在可视区域外会持续失败。
+        # 新：每轮匹配失败后自动向下滚动，再继续匹配，提升长页面命中率。
+        last_error: Optional[Exception] = None
+        total_rounds = max(1, int(scroll_rounds) + 1)
+        for round_idx in range(total_rounds):
+            try:
+                return self._find_and_click(
+                    template_key,
+                    retries=max(1, int(retries_per_round)),
+                    retry_interval_sec=retry_interval_sec,
+                )
+            except RuntimeError as ex:
+                last_error = ex
+                if round_idx >= total_rounds - 1:
+                    break
+                pyautogui.scroll(int(scroll_pixels))
+                logger.warning(
+                    "模板未命中，执行向下滚动后重试 key=%s round=%s/%s scroll=%s",
+                    template_key,
+                    round_idx + 1,
+                    total_rounds - 1,
+                    scroll_pixels,
+                )
+                time.sleep(after_scroll_wait_sec)
+        raise RuntimeError(
+            f"滚动重试后仍未找到模板: {template_key}; last_error={last_error}"
+        )
+
     def _click_relative_to_rect(
         self,
         rect: Tuple[int, int, int, int],
@@ -379,12 +429,33 @@ class WeChatAutomationService:
             clicks,
         )
 
-    def _paste_text(self, text: str) -> None:
-        """通过剪贴板粘贴，支持中文。"""
-        pyperclip.copy(text)
-        time.sleep(0.05)
+    def _clear_focused_input(self) -> None:
+        """
+        清空当前焦点输入框的已有内容。
+        # 旧：依赖 _paste_text 内部的 Ctrl+A + Ctrl+V 实现“全选并覆盖”，
+        #     在 Electron/webview 输入框上 Ctrl+A 可能不生效，导致粘贴变成追加。
+        # 新：两路兜底——先 Ctrl+A + Delete，再 End + Shift+Home + Delete 行清空。
+        """
         pyautogui.hotkey("ctrl", "a")
         time.sleep(0.05)
+        pyautogui.press("delete")
+        time.sleep(0.05)
+        pyautogui.press("end")
+        time.sleep(0.03)
+        pyautogui.hotkey("shift", "home")
+        time.sleep(0.03)
+        pyautogui.press("delete")
+        time.sleep(0.05)
+
+    def _paste_text(self, text: str) -> None:
+        """通过剪贴板粘贴，支持中文。
+
+        # 旧：仅 Ctrl+A + Ctrl+V，遇到 Ctrl+A 不生效的输入框会变成追加。
+        # 新：先显式清空已有内容，再粘贴，避免在“账号/密码/企业号”里出现残留拼接。
+        """
+        pyperclip.copy(text)
+        time.sleep(0.05)
+        self._clear_focused_input()
         pyautogui.hotkey("ctrl", "v")
         time.sleep(0.12)
 
@@ -702,6 +773,58 @@ class WeChatAutomationService:
             time.sleep(interval_sec)
         return None
 
+    def _dismiss_wechat_login_confirm_if_present(self) -> bool:
+        """
+        点击登陆按钮后，部分账号/设备会弹出「在该电脑上使用微信登录」二次确认弹窗。
+        若在短时间内出现则点击「确认」；未出现则静默跳过，不抛异常。
+
+        返回值：True 表示命中并点击，False 表示未出现。
+
+        # 旧逻辑：点击登陆按钮 -> sleep -> 直接进入 post_login_flow，
+        # 遇到弹窗时会被遮挡，导致后续模板（最近/拜访签到）一直匹配不到。
+        # 新逻辑：在 _fill_login_form 末尾增加一次轻量级探测，命中即点击放行。
+        """
+        key = "wechat_login_confirm"
+        name = self._templates.get(key)
+        if not name:
+            logger.debug("未配置 templates.%s，跳过「确认微信登录」探测。", key)
+            return False
+        path = self._assets / str(name)
+        if not path.is_file():
+            logger.warning(
+                "模板文件不存在: %s，跳过「确认微信登录」探测。", path
+            )
+            return False
+
+        for attempt in range(self._wlc_retries):
+            screen = screenshot_bgr()
+            match = match_template_multiscale(
+                screen, path, self._threshold, self._scales
+            )
+            if match is not None:
+                x, y = center_of_rect(rect_from_match(match))
+                logger.info(
+                    "检测到「确认微信登录」弹窗 score=%.3f -> 点击确认 (%s,%s) (attempt %s/%s)",
+                    match[4],
+                    x,
+                    y,
+                    attempt + 1,
+                    self._wlc_retries,
+                )
+                pyautogui.click(x, y)
+                if self._wlc_after_click_wait_sec > 0:
+                    time.sleep(self._wlc_after_click_wait_sec)
+                return True
+            logger.debug(
+                "未匹配到「确认微信登录」弹窗 attempt=%s/%s",
+                attempt + 1,
+                self._wlc_retries,
+            )
+            time.sleep(self._wlc_retry_interval_sec)
+
+        logger.info("未检测到「确认微信登录」弹窗，按原流程继续。")
+        return False
+
     def _fill_login_form(self, rect: Tuple[int, int, int, int]) -> None:
         """根据 login_click_layout / login_fill_mode 填表；顺序固定为 企业号 → 账号 → 密码。"""
         logger.info(
@@ -788,6 +911,10 @@ class WeChatAutomationService:
             click_fn(rect, keys_px["login_button"], clicks=1)
         logger.info("已触发登录（图像或坐标），等待页面跳转。")
         self._sleep_step()
+
+        # 旧：点击「登录」后直接返回，遇到首次登录会被「确认微信登录」弹窗挡住。
+        # 新：在此处轻量探测一次，命中则点掉确认按钮，未命中静默跳过。
+        self._dismiss_wechat_login_confirm_if_present()
 
     def _apply_runtime_credentials(self, credentials: Optional[Dict[str, str]]) -> Tuple[str, str, str]:
         """
@@ -933,6 +1060,56 @@ class WeChatAutomationService:
             # 新逻辑：由调度层在“唯一一次重试也失败”后统一截图并 note。
             raise
 
+    def _is_off_work_task(self, task_label: str) -> bool:
+        """
+        判断当前任务是否为下班签退任务。
+        """
+        text = str(task_label or "").strip().lower()
+        return text.startswith("off_work/") or text == "off_work" or "/off_work" in text
+
+    def run_off_work_sign_out_flow(self) -> None:
+        """
+        下班签退流程（严格按模板顺序）：
+        1) 拜访签到 -> 签到历史 -> 未签退 -> 签退
+        2) 点击签退 -> 等待计算误差 -> 最终签退
+        """
+        si = dict(self._cfg.get("sign_in", {}))
+        if not si.get("enabled", True):
+            logger.info("sign_in.enabled 为 false，跳过下班签退流程。")
+            return
+
+        wait_retries = int(si.get("wait_retries", 25))
+        wait_interval = float(si.get("wait_interval_sec", 0.8))
+        task_label = self._current_task_label or self._account or "unknown"
+        logger.info("开始执行下班签退 task=%s account=%s", task_label, self._account)
+        try:
+            # 旧：统一走上班签到流程，无法完成下班签退。
+            # 新：下班任务严格按「拜访签到 -> 签到历史 -> 未签退 -> 签退」进入签退页。
+            self._find_and_click("visit_sign_in")
+            self._sleep_step()
+            self._find_and_click_with_scroll_down("sign_history")
+            self._sleep_step()
+            self._find_and_click_with_scroll_down("unsigned_out")
+            self._sleep_step()
+            self._find_and_click_with_scroll_down("sign_out")
+            self._sleep_step()
+
+            # 旧：没有签退页内动作。
+            # 新：进入签退页后执行「点击签退 -> 等待计算误差 -> 最终签退」。
+            self._find_and_click_with_scroll_down("click_sign_out")
+            self._sleep_step()
+            if not self._wait_for_template(
+                "calc_error",
+                retries=wait_retries,
+                retry_interval_sec=wait_interval,
+            ):
+                raise RuntimeError("点击签退后未出现「计算误差」状态")
+            self._find_and_click_with_scroll_down("final_sign_out")
+            self._sleep_step()
+            logger.info("下班签退完成 task=%s account=%s", task_label, self._account)
+        except Exception:
+            raise
+
     def run_post_login_flow_if_enabled(self) -> None:
         """
         登录后固定动作（可选）：
@@ -1009,8 +1186,12 @@ class WeChatAutomationService:
         try:
             self._ensure_wechat_and_enter()
             self.run_prepare_and_login()
-            self.run_post_login_flow_if_enabled()
-            self.run_sign_in_if_enabled()
+            is_off_work = self._is_off_work_task(self._current_task_label)
+            if is_off_work:
+                self.run_off_work_sign_out_flow()
+            else:
+                self.run_post_login_flow_if_enabled()
+                self.run_sign_in_if_enabled()
             # 旧逻辑：仅成功路径才执行 post_cleanup，失败时可能残留微信进程影响其他账号/重试。
             # 新逻辑：清理移动到 finally，保证成功或失败都执行一次清理。
         except Exception:
